@@ -6,7 +6,8 @@ stays in cash. MPPM(gamma=10) punishes daily variance and drawdown
 heavily, so exposure is sized for steady small gains, not lottery play.
 
 Rules:
-- buy: place the ten basket market orders once (idempotent client ids).
+- buy: place the ten basket market orders once (idempotent client ids,
+  plus a held-position guard so a rerun never double-buys a name).
 - check: if equity is down >=1.5% or up >=1.5% from start, sell 70% of
   every position to lock the week and cut variance; otherwise hold.
 - final: on the last session, if cumulative equity is above start, sell
@@ -102,7 +103,14 @@ def sell_fraction(frac, start_n):
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "status"
     if mode == "buy":
+        # Idempotency guard: if a previous buy run already filled some
+        # names (e.g. the cron fired twice, or commit8 changed between
+        # runs so client_order_ids differ), never buy those names again.
+        held = {p["symbol"] for p in positions() if float(p["qty"]) > 0}
         for i, (sym, notional) in enumerate(BASKET, start=1):
+            if sym in held:
+                print(sym, "already held, skipping buy")
+                continue
             r = order(i, sym, "buy", notional=notional)
             o = r.get("order", r)
             print(sym, o.get("status"), o.get("filled_qty"), o.get("avg_fill_price"),
